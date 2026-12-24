@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { saveBlob } from "@/components/whiteboard/whiteboard-export";
 import { pageHidden, pageShown } from "@/lib/cloud-power";
 import { t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
@@ -46,7 +47,7 @@ const FILE_PROBLEMS: ReadonlyMap<string, WhatsAppFileProblem> = new Map<string, 
   ["not_found", "gone"], ["no_media", "gone"],
   ["not_connected", "not_connected"], ["not_linked", "not_connected"],
   ["not_running", "not_running"], ["closed", "not_running"], ["shutting_down", "not_running"], ["child_exited", "not_running"], ["unavailable", "not_running"], ["removed", "not_running"],
-  ["too_large", "too_large"], ["timeout", "timeout"],
+  ["too_large", "too_large"], ["timeout", "timeout"], ["cleared", "failed"],
 ]);
 
 /** What the server gives of a message after it was unsent. */
@@ -68,22 +69,6 @@ function fileDownloadName(header: string | null): string {
   const plain = quoted?.replace(/\\(.)/gu, "$1") ?? /(?:^|;)\s*filename\s*=\s*([^;]*)/iu.exec(header ?? "")?.[1]?.trim();
   const base = plain?.split(/[\\/]/u).pop()?.replace(/\p{Cc}/gu, "").trim();
   return base || "file";
-}
-
-function saveDownload(blob: Blob, name: string): void {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  link.style.display = "none";
-  document.body.append(link);
-  try {
-    link.click();
-  } finally {
-    link.remove();
-    // Chromium may consume the Blob after the click task.
-    setTimeout(() => URL.revokeObjectURL(url), 1_000);
-  }
 }
 
 const timedOut = (error: unknown): boolean => error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError");
@@ -355,7 +340,7 @@ export function useWhatsAppChats(bots: WhatsAppNames["bots"], numbers: readonly 
         return (typeof code === "string" ? FILE_PROBLEMS.get(code) : undefined) ?? "failed";
       }
       try {
-        saveDownload(await response.blob(), fileDownloadName(response.headers.get("content-disposition")));
+        saveBlob(await response.blob(), fileDownloadName(response.headers.get("content-disposition")));
       } catch (error) {
         return timedOut(error) ? "timeout" : "failed";
       }

@@ -620,7 +620,7 @@ describe("opening a file", () => {
     expect(fileReads()).toEqual([{ method: "GET", path: FILE, body: undefined }]);
     expect(create).toHaveBeenCalledTimes(1);
     expect(saved).toEqual([{ href: "blob:file", download: "photo one.jpg" }]);
-    await pass(1_000);
+    await pass(10_000);
     expect(revoke).toHaveBeenCalledWith("blob:file");
     expect(problem()).toBeUndefined();
     expect(fileButton()?.textContent).toContain("Open");
@@ -632,6 +632,7 @@ describe("opening a file", () => {
   it.each([
     ["not_found", 404, "This file isn't on your phone any more."],
     ["no_media", 404, "This file isn't on your phone any more."],
+    ["cleared", 409, "Seira can't open this file now. Try again."],
     ["not_connected", 409, "WhatsApp isn't connected. Check your phone and try again."],
     ["not_linked", 409, "WhatsApp isn't connected. Check your phone and try again."],
     ["not_running", 409, "WhatsApp isn't running now. Try again later."],

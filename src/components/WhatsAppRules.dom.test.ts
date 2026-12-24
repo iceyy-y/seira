@@ -281,7 +281,7 @@ describe("the connection", () => {
       "Linked as": "+15550100101",
       "Last seen": "Now",
       "StorageChats and files of all your numbers": "3.0 MB",
-      "Downloaded filesFiles of chats, saved to open them here": "2.0 MBClear",
+      "Downloaded filesFiles of chats from all your numbers, saved to open them here": "2.0 MBClear",
     });
   });
 
@@ -290,7 +290,7 @@ describe("the connection", () => {
     await click(button("Clear"));
     await act(async () => {});
     expect(requests.filter(({ method }) => method === "DELETE")).toEqual([{ method: "DELETE", path: "/api/whatsapp/numbers/n1/media" }]);
-    expect(rows()["Downloaded filesFiles of chats, saved to open them here"]).toBe("0 BClear");
+    expect(rows()["Downloaded filesFiles of chats from all your numbers, saved to open them here"]).toBe("0 BClear");
     clearFailure = { status: 409, body: { error: "WhatsApp is not running.", code: "not_running" } };
     await click(button("Clear"));
     await act(async () => {});

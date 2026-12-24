@@ -8669,7 +8669,7 @@
   "apps.whatsapp.connection.storage": "Storage",
   "apps.whatsapp.connection.storage.hint": "Chats and files of all your numbers",
   "apps.whatsapp.connection.downloaded": "Downloaded files",
-  "apps.whatsapp.connection.downloaded.hint": "Files of chats, saved to open them here",
+  "apps.whatsapp.connection.downloaded.hint": "Files of chats from all your numbers, saved to open them here",
   "apps.whatsapp.connection.clear": "Clear",
   "apps.whatsapp.connection.clearFailed": "Couldn't clear the downloaded files. Try again.",
   "apps.whatsapp.chats.filters": "Show chats",

@@ -288,7 +288,7 @@ describe("the linked numbers", () => {
     expect(clearMedia.mock.calls).toEqual([["n1"]]);
     expect((await call("GET", `${NUMBERS}/n1/media`)).status).toBe(405);
     expect(rows).toEqual([]);
-    for (const [result, status] of [["not_running", 409], ["no_number", 404]] as const) {
+    for (const [result, status] of [["not_running", 409], ["no_number", 404], ["failed", 500]] as const) {
       const refused = await setup({ clearMedia: () => result });
       expect(await refused.call("DELETE", `${NUMBERS}/n1/media`)).toMatchObject({ status, body: { code: result } });
       expect(refused.rows).toEqual([]);

@@ -264,6 +264,13 @@ describe("opening a file of a message", () => {
     expect(whatsAppFileDisposition(null)).toBe(`attachment; filename="file"; filename*=UTF-8''file`);
   });
 
+  it("strips bidi controls and makes a lone surrogate well formed", () => {
+    expect(whatsAppFileDisposition("photo\u202Egpj.exe")).toBe(`attachment; filename="photogpj.exe"; filename*=UTF-8''photogpj.exe`);
+    expect(whatsAppFileDisposition("a\u202Ab\u2066c\u200Ed\u200Fe\u061Cf.txt")).toBe(`attachment; filename="abcdef.txt"; filename*=UTF-8''abcdef.txt`);
+    expect(whatsAppFileDisposition("bad\uD800name.txt")).toBe(`attachment; filename="bad_name.txt"; filename*=UTF-8''bad%EF%BF%BDname.txt`);
+    expect(() => whatsAppFileDisposition("\uDC00")).not.toThrow();
+  });
+
   it.each([
     ["not_running", "not_running", 409, "not_running"],
     ["no_number", "no_number", 404, "no_number"],
@@ -280,6 +287,7 @@ describe("opening a file of a message", () => {
     ["unknown_number", { ok: false, error: "unknown_number" }, 409, "not_running"],
     ["too_large", { ok: false, error: "too_large" }, 413, "too_large"],
     ["timeout", { ok: false, error: "timeout" }, 504, "timeout"],
+    ["cleared", { ok: false, error: "cleared" }, 409, "cleared"],
     ["failed", { ok: false, error: "failed" }, 502, "failed"],
     ["wrong_hash", { ok: false, error: "wrong_hash" }, 502, "failed"],
     ["invalid", { ok: false, error: "invalid" }, 502, "failed"],

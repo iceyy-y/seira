@@ -83,12 +83,12 @@ export interface WhatsAppHost {
   older(): Pick<OlderMessages, "ask"> | undefined;
   /** Opens the file of a message, downloading it first when it is not in the cache. */
   file(numberId: string, chatId: string, message: number): Promise<WhatsAppFileResult>;
-  /** Deletes the downloaded files of the media cache. */
+  /** Deletes the downloaded files of the media cache. `failed` when a file could not be deleted. */
   clearMedia(numberId: string): WhatsAppClearResult;
 }
 
 export type WhatsAppFileResult = MediaCacheResult | "not_running" | "no_number" | "no_chat";
-export type WhatsAppClearResult = "cleared" | "not_running" | "no_number";
+export type WhatsAppClearResult = "cleared" | "failed" | "not_running" | "no_number";
 
 /** The program starts as soon as an install put it there, and again when an uninstall that stopped it failed. */
 export function startAfterInstall<T extends Pick<WhatsAppInstaller, "install" | "installFromFile" | "uninstall">>(installer: T, start: () => void): T {
@@ -257,8 +257,7 @@ export function createWhatsAppHost(deps: WhatsAppHostDeps): WhatsAppHost {
     clearMedia(numberId) {
       if (!current || !available()) return "not_running";
       if (!current.numbers.has(numberId)) return "no_number";
-      current.media.clear();
-      return "cleared";
+      return current.media.clear() ? "cleared" : "failed";
     },
     activity(numberId) {
       if (!current) return "not_running";

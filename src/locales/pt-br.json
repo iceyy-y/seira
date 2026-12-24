@@ -9347,7 +9347,7 @@
   "apps.whatsapp.connection.storage": "Armazenamento",
   "apps.whatsapp.connection.storage.hint": "Conversas e arquivos de todos os seus números",
   "apps.whatsapp.connection.downloaded": "Arquivos baixados",
-  "apps.whatsapp.connection.downloaded.hint": "Arquivos das conversas salvos para abrir aqui",
+  "apps.whatsapp.connection.downloaded.hint": "Arquivos das conversas de todos os seus números, salvos para abrir aqui",
   "apps.whatsapp.connection.clear": "Limpar",
   "apps.whatsapp.connection.clearFailed": "Não foi possível limpar os arquivos baixados. Tente de novo.",
   "apps.whatsapp.chats.filters": "Mostrar conversas",

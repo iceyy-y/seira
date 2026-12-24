@@ -46,9 +46,13 @@ export function safeWhatsAppFileType(mime: string): string {
   return type;
 }
 
-/** The file name as an attachment, without a path and without anything that can break the header. */
+/** The file name as an attachment, without a path, bidi controls or anything that can break the header. */
 export function whatsAppFileDisposition(name: string | null): string {
-  const base = (name ?? "").split(/[\\/]/u).pop()!.replace(/\p{Cc}/gu, "").trim() || "file";
+  const base = (name ?? "")
+    .toWellFormed()
+    .split(/[\\/]/u).pop()!
+    .replace(/[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu, "")
+    .trim() || "file";
   const fallback = base.replace(/[^\x20-\x7e]|["\\]/gu, "_") || "file";
   const encoded = encodeURIComponent(base).replace(/['()*]/gu, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
   return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
@@ -110,6 +114,7 @@ export function createWhatsAppChatRoutes({ host, record, ...gate }: WhatsAppChat
         if (FILE_NOT_RUNNING.has(error)) return notRunning();
         if (error === "too_large") return refuse(413, "This file is too large to open.", "too_large");
         if (error === "timeout") return refuse(504, "The phone didn't answer.", "timeout");
+        if (error === "cleared") return refuse(409, "The downloaded files were cleared. Try again.", "cleared");
         return refuse(502, "WhatsApp couldn't open this file.", "failed");
       }
       let stat: ReturnType<typeof lstatSync> | undefined;

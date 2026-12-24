@@ -171,6 +171,7 @@ export function createWhatsAppLinkRoutes({ person, host, record, ...gate }: What
       const result = host.clearMedia(mediaOf);
       if (result === "not_running") return notRunning();
       if (result === "no_number") return noNumber();
+      if (result === "failed") return refuse(500, "The downloaded files could not be cleared. Try again.", "failed");
       req.resume();
       return void json(res, 200, { ok: true });
     }
