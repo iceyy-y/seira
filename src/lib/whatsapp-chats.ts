@@ -27,6 +27,8 @@ const LONGEST_REST_MS = 15_000;
 const TIMEOUT_MS = 15_000;
 /** WhatsApp has to confirm that a message is unsent. */
 const ACTION_TIMEOUT_MS = 60_000;
+/** Seira may download a file from the phone before it answers. */
+const OPEN_FILE_TIMEOUT_MS = 120_000;
 /** Seira rewrites the file with the chats, and that takes long when it is large. */
 const PRIVATE_TIMEOUT_MS = 120_000;
 /** Longer than the server waits for the phone. */
@@ -37,10 +39,54 @@ export type WhatsAppActionProblem = "cannot" | "too_late" | "no_message" | "unsu
 
 const PROBLEMS: ReadonlySet<unknown> = new Set<WhatsAppActionProblem>(["cannot", "too_late", "no_message", "unsure", "not_running"]);
 
+/** Why a file of a chat did not open. `gone`: the phone no longer has it. */
+export type WhatsAppFileProblem = "gone" | "not_connected" | "not_running" | "too_large" | "timeout" | "failed";
+
+const FILE_PROBLEMS: ReadonlyMap<string, WhatsAppFileProblem> = new Map<string, WhatsAppFileProblem>([
+  ["not_found", "gone"], ["no_media", "gone"],
+  ["not_connected", "not_connected"], ["not_linked", "not_connected"],
+  ["not_running", "not_running"], ["closed", "not_running"], ["shutting_down", "not_running"], ["child_exited", "not_running"], ["unavailable", "not_running"], ["removed", "not_running"],
+  ["too_large", "too_large"], ["timeout", "timeout"],
+]);
+
 /** What the server gives of a message after it was unsent. */
 function unsentRecord({ id, side, bot, kind, at }: WhatsAppMessageRecord): WhatsAppMessageRecord {
   return { id, side, ...(bot === undefined ? {} : { bot }), kind, at, deleted: true };
 }
+
+function fileDownloadName(header: string | null): string {
+  const encoded = /(?:^|;)\s*filename\*\s*=\s*UTF-8''([^;]*)/iu.exec(header ?? "")?.[1]?.trim().replace(/^"|"$/gu, "");
+  if (encoded) {
+    try {
+      const base = decodeURIComponent(encoded).split(/[\\/]/u).pop()?.replace(/\p{Cc}/gu, "").trim();
+      if (base) return base;
+    } catch {
+      // Fall back to the plain name.
+    }
+  }
+  const quoted = /(?:^|;)\s*filename\s*=\s*"((?:\\.|[^"\\])*)"/iu.exec(header ?? "")?.[1];
+  const plain = quoted?.replace(/\\(.)/gu, "$1") ?? /(?:^|;)\s*filename\s*=\s*([^;]*)/iu.exec(header ?? "")?.[1]?.trim();
+  const base = plain?.split(/[\\/]/u).pop()?.replace(/\p{Cc}/gu, "").trim();
+  return base || "file";
+}
+
+function saveDownload(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.style.display = "none";
+  document.body.append(link);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    // Chromium may consume the Blob after the click task.
+    setTimeout(() => URL.revokeObjectURL(url), 1_000);
+  }
+}
+
+const timedOut = (error: unknown): boolean => error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError");
 
 /** What the person can do in a chat. Each one ends with null when it is done. */
 export interface WhatsAppChatActions {
@@ -49,6 +95,8 @@ export interface WhatsAppChatActions {
   handTo: (chatId: string, handler: WhatsAppChatHandler) => Promise<WhatsAppActionProblem | null>;
   /** Unsends one bot message for everyone. */
   unsend: (chatId: string, messageId: string) => Promise<WhatsAppActionProblem | null>;
+  /** Opens the file of a message, downloading it from the phone when it is not here yet. */
+  openFile: (chatId: string, messageId: string) => Promise<WhatsAppFileProblem | null>;
 }
 
 /** The older messages that only the phone has. `none`: it has no more of them. `no_answer`: it is offline, or too slow. */
@@ -288,10 +336,36 @@ export function useWhatsAppChats(bots: WhatsAppNames["bots"], numbers: readonly 
       setVersion((now) => now + 1);
       return problem;
     };
+    const openFile = async (id: string, message: string): Promise<WhatsAppFileProblem | null> => {
+      const number = current.current?.numberId;
+      if (number === undefined) return "failed";
+      let response: Response;
+      try {
+        response = await fetch(`/api/whatsapp/numbers/${number}/chats/${id}/messages/${message}/file`, { cache: "no-store", signal: AbortSignal.timeout(OPEN_FILE_TIMEOUT_MS) });
+      } catch (error) {
+        return timedOut(error) ? "timeout" : "failed";
+      }
+      if (!response.ok) {
+        let code: unknown;
+        try {
+          code = (await response.json() as { code?: unknown })?.code;
+        } catch {
+          code = undefined;
+        }
+        return (typeof code === "string" ? FILE_PROBLEMS.get(code) : undefined) ?? "failed";
+      }
+      try {
+        saveDownload(await response.blob(), fileDownloadName(response.headers.get("content-disposition")));
+      } catch (error) {
+        return timedOut(error) ? "timeout" : "failed";
+      }
+      return null;
+    };
     return {
       letBotsAnswer: (id) => act(id, "answer-now", {}, (page) => ({ ...page, chat: { ...page.chat, quietUntil: undefined } })),
       handTo: (id, handler) => act(id, "hand-to", { kind: handler.kind, id: handler.id } satisfies WhatsAppHandTo, (page) => (handler.kind === "bot" ? { ...page, chat: { ...page.chat, bot: handler.id } } : page)),
       unsend: (id, message) => act(id, `messages/${message}/unsend`, {}, (page) => ({ ...page, messages: page.messages.map((one) => (one.id === message ? unsentRecord(one) : one)) })),
+      openFile,
     };
   }, []);
 

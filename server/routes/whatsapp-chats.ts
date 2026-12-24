@@ -3,26 +3,56 @@
 // private on, which deletes the messages and files of the chat, or off. POST answer-now ends the quiet period
 // that starts when the person writes from their own phone, POST hand-to gives the chat to another bot or department of the
 // number, and POST unsend deletes a message that a bot sent for everyone, while WhatsApp still allows it. POST chats/:id/older
-// asks the phone for older messages, and answers when they are stored or when the phone took too long.
+// asks the phone for older messages, and answers when they are stored or when the phone took too long. GET
+// chats/:id/messages/:seq/file opens a file of a message, downloading it first when it is not in the cache.
 // Security invariants: only the owner of this server gets here, no answer may be cached, a chat in Keep private gives no
-// message, and no error text holds a word, a name or a phone number of a chat.
+// message or file, a file is always an attachment that a browser does not run, and no error text holds a word, a name
+// or a phone number of a chat.
+import { createReadStream, lstatSync } from "node:fs";
+
 import { z } from "zod";
 
 import { WHATSAPP_CHAT_FILTERS, WHATSAPP_PAGE, WHATSAPP_PAGE_MAX, type WhatsAppChatFilter } from "../../shared/whatsapp-chats.ts";
 import type { AdminActionRow } from "../admin-activity.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { WhatsAppHost } from "../whatsapp/host.ts";
+import type { MediaCacheError } from "../whatsapp/media-cache.ts";
 import type { UnsendResult } from "../whatsapp/person-actions.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import { ownerRefusal, type WhatsAppOwnerGate } from "./whatsapp-links.ts";
 
 export interface WhatsAppChatRouteDeps extends WhatsAppOwnerGate {
-  host: Pick<WhatsAppHost, "person" | "inbox" | "older" | "settings">;
+  host: Pick<WhatsAppHost, "person" | "inbox" | "older" | "settings" | "file">;
   record(auth: RequestAuth, row: Omit<AdminActionRow, "at" | "actor">): void;
 }
 
 const ACTION = /^\/api\/whatsapp\/numbers\/([A-Za-z0-9_-]{1,64})\/chats\/(c_[0-9a-f]{20})\/(answer-now|hand-to|messages\/(\d{1,15})\/unsend)$/u;
 const INBOX = /^\/api\/whatsapp\/numbers\/([A-Za-z0-9_-]{1,64})\/chats(?:\/(c_[0-9a-f]{20})\/(messages|seen|private|older))?$/u;
+const FILE = /^\/api\/whatsapp\/numbers\/([A-Za-z0-9_-]{1,64})\/chats\/(c_[0-9a-f]{20})\/messages\/(\d{1,15})\/file$/u;
+
+const FILE_NOT_FOUND: ReadonlySet<MediaCacheError> = new Set(["not_found", "no_media"]);
+const FILE_NOT_CONNECTED: ReadonlySet<MediaCacheError> = new Set(["not_connected", "not_linked"]);
+const FILE_NOT_RUNNING: ReadonlySet<MediaCacheError> = new Set(["closed", "shutting_down", "child_exited", "unavailable", "removed", "unknown_number"]);
+
+const UNSAFE_TYPES: ReadonlySet<string> = new Set([
+  "text/html", "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml", "text/css",
+  "text/javascript", "application/javascript", "application/ecmascript", "text/ecmascript", "application/wasm",
+]);
+
+/** A stored type from WhatsApp, or a type that no browser runs as a page. */
+export function safeWhatsAppFileType(mime: string): string {
+  const type = mime.trim().toLowerCase();
+  if (!/^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/u.test(type) || UNSAFE_TYPES.has(type)) return "application/octet-stream";
+  return type;
+}
+
+/** The file name as an attachment, without a path and without anything that can break the header. */
+export function whatsAppFileDisposition(name: string | null): string {
+  const base = (name ?? "").split(/[\\/]/u).pop()!.replace(/\p{Cc}/gu, "").trim() || "file";
+  const fallback = base.replace(/[^\x20-\x7e]|["\\]/gu, "_") || "file";
+  const encoded = encodeURIComponent(base).replace(/['()*]/gu, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+}
 
 const seenBody = z.strictObject({ seen: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) });
 
@@ -50,7 +80,8 @@ export function createWhatsAppChatRoutes({ host, record, ...gate }: WhatsAppChat
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
     const action = ACTION.exec(path);
     const read = INBOX.exec(path);
-    if (!action && !read) return PASS;
+    const file = FILE.exec(path);
+    if (!action && !read && !file) return PASS;
     res.setHeader("cache-control", "no-store");
     const refuse = (status: number, error: string, code: string) => {
       req.resume();
@@ -60,6 +91,48 @@ export function createWhatsAppChatRoutes({ host, record, ...gate }: WhatsAppChat
     if (refused) return refuse(refused.status, refused.error, refused.code);
     const noChat = () => refuse(404, "No such chat.", "no_chat");
     const notRunning = () => refuse(409, "WhatsApp is not running.", "not_running");
+
+    if (file) {
+      if (method !== "GET") return refuse(405, "method not allowed", "bad_method");
+      let result;
+      try {
+        result = await host.file(file[1]!, file[2]!, Number(file[3]));
+      } catch {
+        return refuse(502, "WhatsApp couldn't open this file.", "failed");
+      }
+      if (result === "not_running") return notRunning();
+      if (result === "no_number") return refuse(404, "No such number.", "no_number");
+      if (result === "no_chat") return noChat();
+      if (!result.ok) {
+        const error = result.error;
+        if (FILE_NOT_FOUND.has(error)) return refuse(404, "This file isn't there any more.", "not_found");
+        if (FILE_NOT_CONNECTED.has(error)) return refuse(409, "WhatsApp isn't connected.", "not_connected");
+        if (FILE_NOT_RUNNING.has(error)) return notRunning();
+        if (error === "too_large") return refuse(413, "This file is too large to open.", "too_large");
+        if (error === "timeout") return refuse(504, "The phone didn't answer.", "timeout");
+        return refuse(502, "WhatsApp couldn't open this file.", "failed");
+      }
+      let stat: ReturnType<typeof lstatSync> | undefined;
+      try {
+        stat = lstatSync(result.path, { throwIfNoEntry: false });
+      } catch {
+        stat = undefined;
+      }
+      if (!stat?.isFile()) return refuse(404, "This file isn't there any more.", "not_found");
+      res.writeHead(200, {
+        "content-type": safeWhatsAppFileType(result.mime),
+        "content-length": String(stat.size),
+        "content-disposition": whatsAppFileDisposition(result.name),
+        "x-content-type-options": "nosniff",
+        "content-security-policy": "sandbox; default-src 'none'",
+        "cache-control": "no-store",
+      });
+      const stream = createReadStream(result.path);
+      stream.on("error", () => res.destroy());
+      res.on("close", () => stream.destroy());
+      stream.pipe(res);
+      return;
+    }
 
     if (read && (read[3] === undefined || read[3] === "messages")) {
       if (method !== "GET") return refuse(405, "method not allowed", "bad_method");

@@ -244,6 +244,45 @@ describe("a download that fails leaves nothing behind", () => {
   });
 });
 
+describe("the downloaded files", () => {
+  it("reports their bytes and clears them, including unfinished downloads", async () => {
+    const { store, openCache, receive, files } = setup();
+    const key = receive("M1", "garden");
+    const cache = openCache();
+    expect(cache.downloadedBytes()).toBe(0);
+    await expect(cache.file(key)).resolves.toMatchObject({ ok: true });
+    expect(cache.downloadedBytes()).toBe(6);
+    writeFileSync(join(store.mediaDir, `${"a".repeat(32)}.part`), "123");
+    cache.clear();
+    expect(files()).toEqual([]);
+    expect(cache.downloadedBytes()).toBe(0);
+    await expect(cache.file(key)).resolves.toMatchObject({ ok: true });
+    expect(files()).toEqual([sha("garden")]);
+  });
+
+  it("does not keep a download that runs when the files are cleared", async () => {
+    const { state, requests, openCache, receive, files } = setup();
+    const { open, passed } = gate();
+    const { answer } = state;
+    state.answer = async (request) => {
+      await passed;
+      return answer(request);
+    };
+    const cache = openCache();
+    const key = receive("M1", "garden");
+    const result = cache.file(key);
+    await expect.poll(() => requests.length).toBe(1);
+    cache.clear();
+    open();
+    await expect(result).resolves.toEqual({ ok: false, error: "not_found" });
+    expect(files()).toEqual([]);
+    expect(cache.downloadedBytes()).toBe(0);
+    state.answer = answer;
+    await expect(cache.file(key)).resolves.toMatchObject({ ok: true });
+    expect(requests).toHaveLength(2);
+  });
+});
+
 describe("a file that cannot be deleted", () => {
   // A folder stands for a file that Windows does not delete.
   it("does not stop the cache from opening, or from deleting the other files", async () => {

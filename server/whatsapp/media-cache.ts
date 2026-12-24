@@ -45,6 +45,10 @@ export interface MediaCache {
    * message. The file can be deleted at any time after this, so read it at once and do not keep the path.
    */
   file(message: MessageKey): Promise<MediaCacheResult>;
+  /** The bytes of the files in the cache now. */
+  downloadedBytes(): number;
+  /** Deletes the downloaded files. A download that runs finishes without being kept. */
+  clear(): void;
   /** Ends every download and deletes what it wrote. */
   close(): void;
 }
@@ -76,6 +80,8 @@ export function openMediaCache(options: MediaCacheOptions): MediaCache {
   const waiting: (() => void)[] = [];
   let free = MAX_DOWNLOADS;
   let closed = false;
+  /** Changes when the person clears the cache, so a download that runs does not bring its file back. */
+  let generation = 0;
 
   function attempt(deletion: () => void): boolean {
     try {
@@ -118,19 +124,23 @@ export function openMediaCache(options: MediaCacheOptions): MediaCache {
   const current = (message: MessageKey, sha256: string) => store.media(message)?.sha256 === sha256;
 
   async function download(message: MessageKey, sha256: string, ref: string): Promise<Fetched> {
+    const at = generation;
     const end = await turn();
     const path = join(mediaDir, `${randomBytes(16).toString("hex")}.part`);
     try {
       if (closed) return "closed";
+      if (generation !== at) return "not_found";
       if (!current(message, sha256)) return "not_found";
       // The engine writes only to a file that exists. So after `remove` a late download cannot bring the file back.
       closeSync(openSync(path, "wx", 0o600));
       unfinished.add(path);
       const answer = await driver.request({ type: "download", number: message.numberId, ref, path });
       if (closed) return "closed";
+      if (generation !== at) return "not_found";
       if (!answer.ok) return answer.error;
       const check = await checkFile(path, sha256, maxFileBytes);
       if (closed) return "closed";
+      if (generation !== at) return "not_found";
       if (check !== "ok") return check === "missing" ? "failed" : check;
       // Nothing may wait between this check and the new name: a deletion after it finds the file.
       if (!current(message, sha256)) return "not_found";
@@ -140,7 +150,7 @@ export function openMediaCache(options: MediaCacheOptions): MediaCache {
       trim(sha256);
       return "ok";
     } catch {
-      return "failed";
+      return generation !== at ? "not_found" : "failed";
     } finally {
       if (unfinished.delete(path)) remove(path);
       end();
@@ -195,6 +205,18 @@ export function openMediaCache(options: MediaCacheOptions): MediaCache {
 
   return {
     file,
+    downloadedBytes() {
+      try {
+        return listMediaFiles(mediaDir).reduce((sum, file) => sum + file.size, 0);
+      } catch {
+        return 0;
+      }
+    },
+    clear() {
+      generation += 1;
+      attempt(() => deleteMediaFiles(mediaDir, listMediaFiles(mediaDir).map(({ sha256 }) => sha256)));
+      attempt(() => deleteUnfinishedDownloads(mediaDir));
+    },
     close() {
       closed = true;
       for (const path of unfinished) remove(path);
