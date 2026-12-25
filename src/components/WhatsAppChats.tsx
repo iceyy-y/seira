@@ -5,6 +5,7 @@ import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { WHATSAPP_FILE_LABEL, WHATSAPP_STUB_LABEL, type WhatsAppActionProblem, type WhatsAppChatActions, type WhatsAppChatsControls, type WhatsAppFileProblem, type WhatsAppOlder } from "@/lib/whatsapp-chats";
+import { bringInView } from "./WhatsAppParts";
 import {
   canUnsend,
   chatTimeLabel,
@@ -266,7 +267,7 @@ function Message({ message, group, now, onUnsend, onOpenFile }: {
                     data-whatsapp-file={message.id}
                     aria-disabled={fileBusy}
                     onClick={() => { if (!fileBusy) void openFile(); }}
-                    className="inline-flex min-w-0 items-center gap-1.5 rounded text-start underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus aria-disabled:opacity-70"
+                    className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 rounded text-start underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus aria-disabled:opacity-70"
                   >
                     <span className="min-w-0">
                       {t(WHATSAPP_FILE_LABEL[message.file.kind])}{message.file.name && <> · <bdi>{message.file.name}</bdi></>}
@@ -351,7 +352,7 @@ function Message({ message, group, now, onUnsend, onOpenFile }: {
         </span>
       )}
       {problem && <span role="alert" className="px-1 text-[12px] leading-5 text-danger">{t(UNSEND_PROBLEM[problem])}</span>}
-      {fileProblem && <span role="alert" data-whatsapp-file-problem={fileProblem} className="px-1 text-[12px] leading-5 text-danger">{t(FILE_PROBLEM[fileProblem])}</span>}
+      {fileProblem && <span ref={bringInView} role="alert" data-whatsapp-file-problem={fileProblem} className="px-1 text-[12px] leading-5 text-danger">{t(FILE_PROBLEM[fileProblem])}</span>}
     </li>
   );
 }

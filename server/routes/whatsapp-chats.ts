@@ -14,6 +14,7 @@ import { z } from "zod";
 
 import { WHATSAPP_CHAT_FILTERS, WHATSAPP_PAGE, WHATSAPP_PAGE_MAX, type WhatsAppChatFilter } from "../../shared/whatsapp-chats.ts";
 import type { AdminActionRow } from "../admin-activity.ts";
+import { extensionForFileMime, extensionForMime } from "../attachments.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { WhatsAppHost } from "../whatsapp/host.ts";
 import type { MediaCacheError } from "../whatsapp/media-cache.ts";
@@ -34,25 +35,28 @@ const FILE_NOT_FOUND: ReadonlySet<MediaCacheError> = new Set(["not_found", "no_m
 const FILE_NOT_CONNECTED: ReadonlySet<MediaCacheError> = new Set(["not_connected", "not_linked"]);
 const FILE_NOT_RUNNING: ReadonlySet<MediaCacheError> = new Set(["closed", "shutting_down", "child_exited", "unavailable", "removed", "unknown_number"]);
 
-const UNSAFE_TYPES: ReadonlySet<string> = new Set([
-  "text/html", "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml", "text/css",
-  "text/javascript", "application/javascript", "application/ecmascript", "text/ecmascript", "application/wasm",
-]);
+/** The extension of a photo, video, sound or document type that Seira knows. Scripts, HTML and SVG have none. */
+function extensionOf(type: string): string | null {
+  return extensionForMime(type) ?? extensionForFileMime(type);
+}
 
-/** A stored type from WhatsApp, or a type that no browser runs as a page. */
+/** The type that the sender gave when Seira knows it, or a type that no browser runs as a page. */
 export function safeWhatsAppFileType(mime: string): string {
-  const type = mime.trim().toLowerCase();
-  if (!/^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/u.test(type) || UNSAFE_TYPES.has(type)) return "application/octet-stream";
+  const type = mime.split(";", 1)[0]!.trim().toLowerCase();
+  if (!/^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/u.test(type) || !extensionOf(type)) return "application/octet-stream";
   return type;
 }
 
-/** The file name as an attachment, without a path, bidi controls or anything that can break the header. */
-export function whatsAppFileDisposition(name: string | null): string {
+/**
+ * The file name as an attachment, without a path, bidi controls or anything that can break the header. WhatsApp names
+ * only documents, so any other file gets its name from its safe `type`.
+ */
+export function whatsAppFileDisposition(name: string | null, type = ""): string {
   const base = (name ?? "")
     .toWellFormed()
     .split(/[\\/]/u).pop()!
     .replace(/[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu, "")
-    .trim() || "file";
+    .trim() || `file${extensionOf(type) ?? ""}`;
   const fallback = base.replace(/[^\x20-\x7e]|["\\]/gu, "_") || "file";
   const encoded = encodeURIComponent(base).replace(/['()*]/gu, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
   return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
@@ -104,6 +108,8 @@ export function createWhatsAppChatRoutes({ host, record, ...gate }: WhatsAppChat
       } catch {
         return refuse(502, "WhatsApp couldn't open this file.", "failed");
       }
+      // A client that left during the download gives no second `close`, so the file would stay open.
+      if (res.destroyed) return;
       if (result === "not_running") return notRunning();
       if (result === "no_number") return refuse(404, "No such number.", "no_number");
       if (result === "no_chat") return noChat();
@@ -124,10 +130,11 @@ export function createWhatsAppChatRoutes({ host, record, ...gate }: WhatsAppChat
         stat = undefined;
       }
       if (!stat?.isFile()) return refuse(404, "This file isn't there any more.", "not_found");
+      const type = safeWhatsAppFileType(result.mime);
       res.writeHead(200, {
-        "content-type": safeWhatsAppFileType(result.mime),
+        "content-type": type,
         "content-length": String(stat.size),
-        "content-disposition": whatsAppFileDisposition(result.name),
+        "content-disposition": whatsAppFileDisposition(result.name, type),
         "x-content-type-options": "nosniff",
         "content-security-policy": "sandbox; default-src 'none'",
         "cache-control": "no-store",

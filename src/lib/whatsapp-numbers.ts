@@ -261,8 +261,9 @@ export function useWhatsAppConnection(numberId: string, state: string): {
     } catch (error) {
       const code = error instanceof ApiError ? error.body?.code : undefined;
       return code === "not_running" ? "not_running" : "failed";
+    } finally {
+      setVersion((now) => now + 1);
     }
-    setVersion((now) => now + 1);
     return null;
   }, [numberId]);
   return { details, clear };

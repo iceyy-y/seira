@@ -4,7 +4,7 @@ import { Loader2 } from "lucide-react";
 import { activeLocale, t } from "@/lib/i18n";
 import { useWhatsAppConnection, type WhatsAppConnectionProblem } from "@/lib/whatsapp-numbers";
 import { backupSizeText } from "@/lib/workspace-backup-sizes";
-import { Row } from "./WhatsAppParts";
+import { bringInView, Row } from "./WhatsAppParts";
 import type { WhatsAppNumberView } from "../../shared/whatsapp-numbers";
 
 /** The connection of one number. A detail that nobody knows has no row. */
@@ -58,7 +58,7 @@ export function WhatsAppConnectionSection({ number }: { number: WhatsAppNumberVi
           </Row>
         )}
       </div>
-      {problem && <p role="alert" className="text-[13px] leading-5 text-danger">{t(problem === "not_running" ? "apps.whatsapp.chats.notRunning" : "apps.whatsapp.connection.clearFailed")}</p>}
+      {problem && <p ref={bringInView} role="alert" className="text-[13px] leading-5 text-danger">{t(problem === "not_running" ? "apps.whatsapp.chats.notRunning" : "apps.whatsapp.connection.clearFailed")}</p>}
     </section>
   );
 }

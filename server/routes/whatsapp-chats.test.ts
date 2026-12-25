@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Readable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { json, readBody } from "../harness/http.ts";
@@ -56,9 +57,11 @@ async function setup({ enabled = true, auth = ADMIN, result = "ended", handed = 
   const older = { ask: vi.fn((_number: string, id: string) => (id === ID ? Promise.resolve("none" as const) : undefined)) };
   const rows: unknown[] = [];
   const routes = [createWhatsAppChatRoutes({ enabled: () => enabled, available: () => available, owner: () => owner, host: { person: () => (running ? { endQuiet, unsend, handTo } : undefined), inbox: () => (running ? inbox : undefined), older: () => (running ? older : undefined), settings: () => (running ? settings : undefined), file: async (number: string, chat: string, message: number) => (running ? file(number, chat, message) : "not_running") } satisfies Pick<WhatsAppHost, "person" | "inbox" | "older" | "settings" | "file">, record: (_auth, row) => void rows.push(row) })];
+  const handled = Promise.withResolvers<void>();
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     if (!(await dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method ?? "GET", auth, json, readBody }))) json(res, 404, { passed: true });
+    handled.resolve();
   });
   await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
   cleanup.push(() => new Promise((done) => { server.closeAllConnections(); server.close(() => done()); }));
@@ -67,8 +70,8 @@ async function setup({ enabled = true, auth = ADMIN, result = "ended", handed = 
     const response = await fetch(at(path), { method, ...(method === "GET" ? {} : { headers: { "content-type": type }, body: JSON.stringify(body) }) });
     return { status: response.status, body: await response.json() as Record<string, unknown>, cache: response.headers.get("cache-control") };
   };
-  const getFile = (path = FILE_PATH) => fetch(at(path));
-  return { call, getFile, endQuiet, unsend, handTo, file, inbox, older, settings, rows };
+  const getFile = (path = FILE_PATH, signal?: AbortSignal) => fetch(at(path), { signal });
+  return { call, getFile, endQuiet, unsend, handTo, file, inbox, older, settings, rows, server, handled: handled.promise };
 }
 
 it("lets bots answer now in one chat", async () => {
@@ -232,12 +235,49 @@ it("turns Keep private on and off, and writes an Activity row without the chat",
 });
 
 describe("opening a file of a message", () => {
-  it("streams the bytes as an attachment that a browser does not run", async () => {
+  function cachedFile(bytes: Buffer) {
     const dir = mkdtempSync(join(tmpdir(), "seira-wa-file-route-"));
     cleanup.push(async () => { rmSync(dir, { recursive: true, force: true }); });
-    const bytes = Buffer.from("<script>alert('x')</script>");
     const path = join(dir, "blob");
     writeFileSync(path, bytes);
+    return path;
+  }
+
+  it("does not start streaming when the client left while waiting for the phone", async () => {
+    const path = cachedFile(Buffer.from("picture"));
+    const closed = Promise.withResolvers<void>();
+    const { getFile, server, handled } = await setup({ file: async () => {
+      await closed.promise;
+      return { ok: true, path, mime: "image/png", name: null };
+    } });
+    const stop = new AbortController();
+    const piped = vi.fn((stream: Readable) => stream.destroy());
+    server.once("request", (_req, res) => {
+      res.once("pipe", piped);
+      res.once("close", closed.resolve);
+      stop.abort();
+    });
+    await expect(getFile(FILE_PATH, stop.signal)).rejects.toMatchObject({ name: "AbortError" });
+    await handled;
+    expect(piped).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["image/jpeg", "image/jpeg", "file.jpg"],
+    ["video/mp4", "video/mp4", "file.mp4"],
+    ["audio/ogg; codecs=opus", "audio/ogg", "file.ogg"],
+  ])("gives an unnamed %s download its type and extension", async (mime, type, name) => {
+    const path = cachedFile(Buffer.from("media"));
+    const { getFile } = await setup({ file: async () => ({ ok: true, path, mime, name: null }) });
+    const response = await getFile();
+    expect(await response.text()).toBe("media");
+    expect(response.headers.get("content-type")).toBe(type);
+    expect(response.headers.get("content-disposition")).toBe(`attachment; filename="${name}"; filename*=UTF-8''${name}`);
+  });
+
+  it("streams the bytes as an attachment that a browser does not run", async () => {
+    const bytes = Buffer.from("<script>alert('x')</script>");
+    const path = cachedFile(bytes);
     const { getFile, file } = await setup({ file: async () => ({ ok: true, path, mime: "text/html", name: "../report.html" }) });
     const response = await getFile();
     expect(response.status).toBe(200);
@@ -255,7 +295,7 @@ describe("opening a file of a message", () => {
     expect(safeWhatsAppFileType("image/jpeg")).toBe("image/jpeg");
     expect(safeWhatsAppFileType(" IMAGE/PNG ")).toBe("image/png");
     expect(safeWhatsAppFileType("application/pdf")).toBe("application/pdf");
-    for (const type of ["text/html", "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml", "text/css", "text/javascript", "application/javascript", "text/ecmascript", "application/wasm", "image/png\r\nX: y", ""]) {
+    for (const type of ["text/html", "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml", "text/css", "text/javascript", "application/javascript", "text/ecmascript", "application/wasm", "application/x-javascript", "text/jscript", "text/unknown", "constructor", "image/png\r\nX: y", ""]) {
       expect(safeWhatsAppFileType(type), JSON.stringify(type)).toBe("application/octet-stream");
     }
     expect(whatsAppFileDisposition("../folder/photo.jpg")).toBe(`attachment; filename="photo.jpg"; filename*=UTF-8''photo.jpg`);

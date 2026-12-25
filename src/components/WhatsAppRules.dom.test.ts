@@ -295,10 +295,19 @@ describe("the connection", () => {
     await click(button("Clear"));
     await act(async () => {});
     expect(host.querySelector("[role=alert]")?.textContent).toBe("WhatsApp isn't running now. Try again later.");
+  });
+
+  it("shows how much is left when only some downloaded files could be cleared, and brings the reason in view", async () => {
+    const brought = vi.spyOn(Element.prototype, "scrollIntoView");
+    await show();
+    connection = { storageBytes: 2 * 1024 * 1024, downloadedBytes: 1024 * 1024 };
     clearFailure = { status: 500, body: { error: "No.", code: "failed" } };
     await click(button("Clear"));
-    await act(async () => {});
     expect(host.querySelector("[role=alert]")?.textContent).toBe("Couldn't clear the downloaded files. Try again.");
+    expect(rows()["StorageChats and files of all your numbers"]).toBe("2.0 MB");
+    expect(rows()["Downloaded filesFiles of chats from all your numbers, saved to open them here"]).toBe("1.0 MBClear");
+    expect(brought.mock.contexts).toEqual([host.querySelector("[role=alert]")]);
+    brought.mockRestore();
   });
 
   it("says when a number that is not connected was last seen", async () => {
